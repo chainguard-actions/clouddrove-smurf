@@ -1,0 +1,29 @@
+name: Test install explicit smurf version
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          version: v1.3.0
+      - name: Assert smurf is installed
+        run: |
+          if ! command -v smurf >/dev/null 2>&1; then
+            echo "FAIL: smurf not found on PATH"
+            exit 1
+          fi
+          if [ ! -x /usr/local/bin/smurf ]; then
+            echo "FAIL: /usr/local/bin/smurf missing or not executable"
+            exit 1
+          fi
+          OUT="$(smurf --version 2>&1 || true)"
+          echo "version output: $OUT"
+          if [ -z "$OUT" ]; then
+            echo "FAIL: smurf --version produced no output"
+            exit 1
+          fi
+          echo "PASS"

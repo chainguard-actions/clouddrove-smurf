@@ -4,11 +4,13 @@ author: 'CloudDrove'
 branding:
   icon: 'terminal'
   color: 'blue'
+
 inputs:
   version:
     description: 'Version of smurf to install (e.g., v0.0.3, latest)'
     required: false
     default: 'latest'
+
 runs:
   using: 'composite'
   steps:
@@ -35,17 +37,19 @@ runs:
       run: |
         OS=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
         ARCH="amd64"
-
+        
         if [ "$OS" = "macos" ]; then
           OS="darwin"
         fi
-
+        
         if [ "$(uname -m)" = "arm64" ] || [ "$(uname -m)" = "aarch64" ]; then
           ARCH="arm64"
         fi
+        
+        safe_os=$(printf '%s' "$OS" | tr -d '\n\r')
+        echo "os=$safe_os" >> "$GITHUB_OUTPUT"
+        echo "arch=$ARCH" >> "$GITHUB_OUTPUT"
 
-        echo "os=$OS" >> $GITHUB_OUTPUT
-        echo "arch=$ARCH" >> $GITHUB_OUTPUT
     - name: Get correct version format
       shell: bash
       id: version
@@ -93,14 +97,71 @@ runs:
           safe_version=$(printf '%s' "$INPUT_VERSION" | tr -d '\n\r')
           echo "tag=$safe_version" >> "$GITHUB_OUTPUT"
         fi
+
     - name: Download and Install Smurf
       shell: bash
       env:
         VERSION: ${{ steps.version.outputs.tag }}
         OS: ${{ steps.platform.outputs.os }}
         ARCH: ${{ steps.platform.outputs.arch }}
-      run: "set -euo pipefail\necho \"\U0001F4E6 Installing smurf $VERSION for $OS/$ARCH...\"\n\n# CORRECT URL: Includes 'v' in both path and filename\nURL=\"https://github.com/clouddrove/smurf/releases/download/${VERSION}/smurf-${VERSION}-${OS}-${ARCH}.tar.gz\"\n\necho \"Downloading from: $URL\"\n\n# Download and extract. --proto '=https' rejects a non-HTTPS URL and\n# --proto-redir '=https' keeps every redirect hop on HTTPS, so the\n# release tarball cannot be fetched over plain HTTP via a redirect.\nif ! curl -fsSLo smurf.tar.gz --proto '=https' --proto-redir '=https' --tlsv1.2 \"$URL\"; then\n  echo \"❌ Failed to download smurf from $URL\"\n  exit 1\nfi\n\n# Verify against checksums.txt from the same release. The version is\n# chosen at runtime, so a checksum cannot be pinned in this file.\n# This catches a truncated or corrupted download and a tarball swapped\n# on its own; it does NOT defend against someone who can rewrite the\n# whole release, since they could rewrite checksums.txt with it.\nTARBALL=\"smurf-${VERSION}-${OS}-${ARCH}.tar.gz\"\nSUMS_URL=\"https://github.com/clouddrove/smurf/releases/download/${VERSION}/checksums.txt\"\nif ! curl -fsSLo checksums.txt --proto '=https' --proto-redir '=https' --tlsv1.2 \"$SUMS_URL\"; then\n  echo \"❌ Failed to download checksums from $SUMS_URL\"\n  exit 1\nfi\nEXPECTED=\"$(awk -v f=\"$TARBALL\" '$2 == f { print $1 }' checksums.txt)\"\nif [ -z \"$EXPECTED\" ]; then\n  echo \"❌ No checksum for $TARBALL in checksums.txt\"\n  exit 1\nfi\n# This action supports macOS runners, which ship shasum rather than\n# the GNU sha256sum available on the Linux images.\nif command -v sha256sum >/dev/null 2>&1; then\n  ACTUAL=\"$(sha256sum smurf.tar.gz | cut -d' ' -f1)\"\nelse\n  ACTUAL=\"$(shasum -a 256 smurf.tar.gz | cut -d' ' -f1)\"\nfi\nif [ \"$EXPECTED\" != \"$ACTUAL\" ]; then\n  echo \"❌ Checksum mismatch for $TARBALL\"\n  echo \"   expected: $EXPECTED\"\n  echo \"   actual:   $ACTUAL\"\n  exit 1\nfi\necho \"✅ Checksum verified for $TARBALL\"\nrm -f checksums.txt\n\ntar -xzf smurf.tar.gz\nchmod +x smurf\nsudo mv smurf /usr/local/bin/\nrm smurf.tar.gz\n\necho \"✅ smurf installed successfully!\"\n"
+      run: |
+        set -euo pipefail
+        echo "📦 Installing smurf $VERSION for $OS/$ARCH..."
+        
+        # CORRECT URL: Includes 'v' in both path and filename
+        URL="https://github.com/clouddrove/smurf/releases/download/${VERSION}/smurf-${VERSION}-${OS}-${ARCH}.tar.gz"
+        
+        echo "Downloading from: $URL"
+        
+        # Download and extract. --proto '=https' rejects a non-HTTPS URL and
+        # --proto-redir '=https' keeps every redirect hop on HTTPS, so the
+        # release tarball cannot be fetched over plain HTTP via a redirect.
+        if ! curl -fsSLo smurf.tar.gz --proto '=https' --proto-redir '=https' --tlsv1.2 "$URL"; then
+          echo "❌ Failed to download smurf from $URL"
+          exit 1
+        fi
+
+        # Verify against checksums.txt from the same release. The version is
+        # chosen at runtime, so a checksum cannot be pinned in this file.
+        # This catches a truncated or corrupted download and a tarball swapped
+        # on its own; it does NOT defend against someone who can rewrite the
+        # whole release, since they could rewrite checksums.txt with it.
+        TARBALL="smurf-${VERSION}-${OS}-${ARCH}.tar.gz"
+        SUMS_URL="https://github.com/clouddrove/smurf/releases/download/${VERSION}/checksums.txt"
+        if ! curl -fsSLo checksums.txt --proto '=https' --proto-redir '=https' --tlsv1.2 "$SUMS_URL"; then
+          echo "❌ Failed to download checksums from $SUMS_URL"
+          exit 1
+        fi
+        EXPECTED="$(awk -v f="$TARBALL" '$2 == f { print $1 }' checksums.txt)"
+        if [ -z "$EXPECTED" ]; then
+          echo "❌ No checksum for $TARBALL in checksums.txt"
+          exit 1
+        fi
+        # This action supports macOS runners, which ship shasum rather than
+        # the GNU sha256sum available on the Linux images.
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL="$(sha256sum smurf.tar.gz | cut -d' ' -f1)"
+        else
+          ACTUAL="$(shasum -a 256 smurf.tar.gz | cut -d' ' -f1)"
+        fi
+        if [ "$EXPECTED" != "$ACTUAL" ]; then
+          echo "❌ Checksum mismatch for $TARBALL"
+          echo "   expected: $EXPECTED"
+          echo "   actual:   $ACTUAL"
+          exit 1
+        fi
+        echo "✅ Checksum verified for $TARBALL"
+        rm -f checksums.txt
+
+        tar -xzf smurf.tar.gz
+        chmod +x smurf
+        sudo mv smurf /usr/local/bin/
+        rm smurf.tar.gz
+        
+        echo "✅ smurf installed successfully!"
+
     - name: Verify Installation
       shell: bash
       run: |
         smurf --version
+

@@ -86,7 +86,8 @@ runs:
           fi
 
           echo "Resolved latest release: $LATEST_TAG"
-          echo "tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
+          safe_tag=$(printf '%s' "$LATEST_TAG" | tr -d '\n\r')
+          echo "tag=${safe_tag}" >> "$GITHUB_OUTPUT"
         else
           # Validate version format (must start with v and contain only safe chars)
           if [[ ! "$INPUT_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -94,7 +95,8 @@ runs:
             exit 1
           fi
 
-          echo "tag=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+          safe_version=$(printf '%s' "$INPUT_VERSION" | tr -d '\n\r')
+          echo "tag=$safe_version" >> "$GITHUB_OUTPUT"
         fi
 
     - name: Download and Install Smurf
